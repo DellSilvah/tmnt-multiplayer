@@ -48,7 +48,7 @@ io.on('connection', socket => {
     const { room, slot } = result;
     seat = { room, slot };
     socket.join(room.code);
-    reply({ code: room.code, slot, token: room.players[slot].token });
+    reply({ code: room.code, slot, token: room.players[slot].token, playing: !!room.match });
     broadcast(room, notice && `Jogador ${slot + 1} ${notice}`);
   };
   // Toda entrada é validada: função de resposta, limite e tipo dos dados
@@ -69,12 +69,24 @@ io.on('connection', socket => {
       io.sockets.sockets.get(result.oldSocket)?.disconnect(true);
     }
     enter(result, reply, 'reconectou.');
-    if (seat?.room.match) socket.emit('match:start', seat.room.match.info());
+    if (seat?.room.match) {
+      socket.emit('match:start', seat.room.match.info());
+      seat.room.match.resync();
+    }
   });
   on('room:ready', ({ ready }, reply) => {
     if (!seat) return reply({ error: 'Você não está em uma sala.' });
     seat.room.players[seat.slot].ready = ready === true;
     broadcast(seat.room);
+    reply({});
+  });
+  on('room:mode', ({ mode }, reply) => {
+    const room = seat?.room;
+    if (!room || seat.slot !== 0) return reply({ error: 'Só o criador da sala escolhe.' });
+    if (room.match) return reply({ error: 'A partida já começou.' });
+    if (mode !== '' && !createMatch.bosses.includes(mode)) return reply({ error: 'Modo inválido.' });
+    room.mode = mode;
+    broadcast(room);
     reply({});
   });
   on('match:start', (_, reply) => {
@@ -85,6 +97,7 @@ io.on('connection', socket => {
     if (running >= 20) return reply({ error: 'Servidor cheio. Tente mais tarde.' });
     running++;
     room.match = createMatch({
+      boss: room.mode,                                // escolhido pelo líder; nunca pelo convidado
       connected: () => room.players.every(p => !p || p.socketId),
       send: (event, data) => io.to(room.code).emit(event, data),
       end: () => { running--; room.match = null; }

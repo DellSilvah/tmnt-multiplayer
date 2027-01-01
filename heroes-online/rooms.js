@@ -48,6 +48,7 @@ function disconnect(room, slot, onExpire) {
 }
 const publicState = room => ({   // nunca expõe tokens
   code: room.code,
+  mode: room.mode || '',
   players: room.players.map(p => p && { connected: !!p.socketId, ready: p.ready })
 });
 module.exports = { create, join, rejoin, remove, disconnect, publicState, MAX_PLAYERS };

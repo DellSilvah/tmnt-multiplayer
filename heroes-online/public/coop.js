@@ -2,26 +2,33 @@
 // Tela da partida online: envia comandos e desenha o estado enviado pelo servidor
 const Coop = (() => {
   const view = { over: null, ping: 0 };
-  let socket, slot = 0, battle = null, stage = '', seq = 0, sent = '', since = 0, data = null, age = 0;
+  let socket, slot = 0, battle = null, stage = '', seq = 0, sent = '', since = 0, data = null, age = 0, cache = null, interval = 0.05, scrollFrom = 0, entrance = 0;
   const things = new Map();
 
   const put = (obj, s) => {
     const { x, y, z, an, at, id, type, ...rest } = s;
     Object.assign(obj, rest);
     obj.goal = { x, y, z };
-    if (obj.x === undefined || Math.abs(obj.x - x) > 60) Object.assign(obj, obj.goal);
+    if (obj.x === undefined || Math.abs(obj.x - x) > 60) Object.assign(obj, obj.goal);   // salto grande: sem deslizar
+    obj.from = { x: obj.x, y: obj.y, z: obj.z || 0 };
     if (obj.animator) { obj.animator.name = an; obj.animator.time = at; }
   };
   const mirror = (list, make) => list.map(s => {
     let o = things.get(s.id);
-    if (!o) things.set(s.id, (o = make(s)));
+    const isNew = !o;
+    if (isNew) things.set(s.id, (o = make(s)));
     put(o, s);
+    if (isNew) { Object.assign(o, o.goal); o.from = { ...o.goal }; }
     return o;
   });
 
   function receive(s) {
     if (!battle) return;
-    if (s.stage !== stage) {                       // transição de fase
+    const fresh = s.stage !== stage;
+    cache = s;
+    if (fresh) entrance = s.phase === 'stage' ? performance.now() : 0;
+    if (age > 0) interval += (clamp(age, 0.04, 0.15) - interval) * 0.1;   // ritmo real da rede
+    if (fresh) {                       // transição de fase
       stage = s.stage;
       Run.stage = stage;
       battle = new Battle();
@@ -35,21 +42,21 @@ const Coop = (() => {
     Object.assign(battle, rest);
     battle.queue = queue === null ? null : { length: queue };
     heroes.forEach((h, i) => put(battle.heroes[i], h));
-    battle.enemies = mirror(enemies, e => (e.type ? Content.enemies.create(e.type, {}) : Content.bosses.create('shadow', {})));
+    battle.enemies = mirror(enemies, e => (e.type ? Content.enemies.create(e.type, {}) : Content.bosses.create(battle.stage.boss, {})));
     enemies.forEach((e, i) => {
-      const o = battle.enemies[i];
-      if (o.x === 0 && o.goal) Object.assign(o, o.goal);
-      if (!e.type) battle.boss = o;
+      if (!e.type) battle.boss = battle.enemies[i];
     });
     battle.props = mirror(props, p => new Prop(p.type, p.x, p.y));
-    battle.stage.bg.scroll = battle.progress;
+    scrollFrom = fresh ? battle.progress : battle.stage.bg.scroll;
   }
 
   return {
     view, receive,
+    delta(d) { if (cache) receive(NetCodec.decode(cache, d)); },
     start(io, mySlot, first) {
       socket = io; slot = mySlot; seq = 0; sent = ''; stage = '';
       battle = true;
+      cache = null;
       Game.forceW = 384;                            // mesmo campo de visão nos dois aparelhos
       Game.resize();
       receive(first);
@@ -60,17 +67,18 @@ const Coop = (() => {
       age += dt;
       const held = [...Input.held].sort();
       const taps = [...Input.pressed];
-      if (socket?.connected && (taps.length || String(held) !== sent || since > 0.2)) {
+      if (socket?.connected && (taps.length || String(held) !== sent || since > 0.5)) {
         socket.emit('match:input', { seq: ++seq, held, taps });
         sent = String(held);
         since = 0;
       }
       const moving = !data.paused && !view.over;
-      for (const o of [...battle.heroes, ...battle.enemies]) {
-        const k = Math.min(1, dt * 18);             // suaviza entre as atualizações
-        if (o.goal) for (const key of ['x', 'y', 'z']) o[key] += (o.goal[key] - o[key]) * k;
-        if (moving) o.animator.update(dt);
+      const k = Math.min(1, age / interval);        // interpolação entre dois estados
+      for (const o of [...battle.heroes, ...battle.enemies, ...battle.props]) {
+        if (o.goal) for (const key of ['x', 'y', 'z']) if (o.goal[key] !== undefined) o[key] = o.from[key] + (o.goal[key] - o.from[key]) * k;
+        if (moving) o.animator?.update(dt);
       }
+      battle.stage.bg.scroll = scrollFrom + (battle.progress - scrollFrom) * k;
       if (moving) { battle.time += dt; battle.phaseTime += dt; }
     },
     draw() {
@@ -91,14 +99,21 @@ const Coop = (() => {
       const s = battle.stage, boss = battle.boss, phase = battle.phase;
       Font.center(`${s.name}  ${Math.round(battle.progress / s.length * 100)}`, 38, COLORS.white);
       if (boss) {
-        Font.center('GENERAL SHADOW', 50, COLORS.white);
+        Font.center(boss.title, 50, COLORS.white);
         rect(ctx, 62, 59, 260 * boss.hp / boss.maxHp, 5, '#ff3d6e');
       }
       const banner = !socket.connected ? 'RECONECTANDO...' : data.paused ? 'AGUARDANDO AMIGO' :
         view.over === 'won' ? 'VITÓRIA!' : view.over === 'lost' ? 'GAME OVER' :
         phase === 'intro' ? 'BOSS BATTLE' : phase === 'defeated' ? 'BOSS DEFEATED' :
         phase === 'victory' || phase === 'cleared' ? 'FASE CONCLUÍDA' : age > 2 ? 'SEM RESPOSTA' : null;
-      if (banner) { rect(ctx, 0, 80, W, 36, COLORS.ink); Font.center(banner, 88, COLORS.yellow, 3); }
+      const title = performance.now() - entrance < 2500;   // entrada da fase
+      if (title) {
+        rect(ctx, 0, 76, W, 60, COLORS.ink);
+        Font.center(`FASE ${s.number}`, 82, COLORS.white, 2);
+        Font.center(s.name, 104, '#d8ff4a', 3);
+      }
+      if (banner && !title) { rect(ctx, 0, 80, W, 36, COLORS.ink); Font.center(banner, 88, COLORS.yellow, 3); }
+      if (phase === 'intro' && boss) Font.center(boss.title, 124, '#19e8ff', 2);
       if (view.over) Font.center('TOQUE PARA VOLTAR À SALA', 124, COLORS.white);
       else Input.draw();
     },
@@ -112,6 +127,7 @@ const Coop = (() => {
       Game.forceW = 0;
       Game.resize();
       view.over = null;
+      cache = null;
     }
   };
 })();

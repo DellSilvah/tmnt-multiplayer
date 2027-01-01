@@ -65,7 +65,7 @@ const KEYS = {
   ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down',
   ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
   KeyJ: 'attack', KeyK: 'jump', Space: 'jump', KeyL: 'special',
-  ShiftLeft: 'run', ShiftRight: 'run', KeyH: 'hurt', KeyB: 'boss', KeyN: 'neon', Enter: 'confirm', Escape: 'back'
+  ShiftLeft: 'run', ShiftRight: 'run', KeyH: 'hurt', KeyB: 'boss', KeyN: 'neon', KeyM: 'toxic', Enter: 'confirm', Escape: 'back'
 };
 
 const Input = {
@@ -604,6 +604,21 @@ Object.assign(ENEMIES, {
       strike: [{ l: 8, a: [27, -22], r: [-14, -28], f: [15, 0] }] } }
 });
 
+Object.assign(ENEMIES, {
+  toxic: { name: 'TOXIC MUTANT', hp: 60, speed: 42, dmg: 11, reach: 33, score: 300,
+    style: { ink: '#0a1408', skin: '#9be03c', skinD: '#5a8f22', suit: '#4a5230', suitD: '#2e331e', belt: '#d8ff4a', wrap: '#9be03c', noTail: true, torso: 13,
+      head: FACE((g, x, y) => { rect(g, x - 11, y - 12, 7, 7, '#d8ff4a'); rect(g, x + 4, y - 11, 5, 4, '#d8ff4a'); rect(g, x, y + 4, 9, 2, '#0a1408'); }) },
+    poses: { strike: [{ l: 9, a: [27, -17], r: [19, -30], f: [13, 0] }] } },
+  wbrute: { name: 'WASTE BRUTE', hp: 160, speed: 20, dmg: 20, reach: 40, score: 600, armor: true, wind: 0.75,
+    style: { ink: '#0a1408', skin: '#a8b86a', skinD: '#6d7a40', suit: '#b89a1f', suitD: '#776212', belt: '#222', wrap: '#444a3a', noTail: true, torso: 23,
+      head: FACE((g, x, y) => { rect(g, x - 10, y - 12, 21, 7, '#e0c020'); rect(g, x - 1, y + 2, 11, 7, '#444a3a'); rect(g, x + 2, y + 4, 4, 3, '#5cf26b'); }) },
+    poses: { windup: [{ l: -7, a: [-2, -51], r: [-12, -48] }], strike: [{ l: 10, b: 4, a: [28, -9], r: [19, -8], f: [15, 0] }] } },
+  acid: { name: 'ACID NINJA', hp: 58, speed: 68, dmg: 10, reach: 33, score: 500, thrower: true, dodge: true, hitRun: true, shot: ['#b6ff2a', '#3fbf3f'],
+    style: { ink: '#0a1408', skin: '#16301f', skinD: '#0d1f14', suit: '#16301f', suitD: '#0d1f14', belt: '#b6ff2a', wrap: '#b6ff2a', noTail: true, torso: 10,
+      head: FACE((g, x, y, P) => { rect(g, x - 7, y - 8, 16, 4, P.suitD); rect(g, x - 7, y + 1, 16, 7, '#3fbf3f'); rect(g, x - 16, y - 6, 10, 2, '#b6ff2a'); }) },
+    poses: { strike: [{ l: 6, a: [27, -31], r: [-15, -20], f: [14, 0] }] } }
+});
+
 const EnemyArt = {
   cache: {},
   get(type) {
@@ -631,6 +646,9 @@ class Enemy extends Entity {
   }
   setState(state, anim = state) { this.state = state; this.timer = 0; this.animator.play(anim); }
   hurt(move, dir) {
+    if (this.d.dodge && !move.heavy && this.state === 'walk' && Math.random() < 0.4) {   // esquiva
+      this.vx = dir * 140; this.vz = 100; this.setState('retreat', 'walk'); return false;
+    }
     this.hp -= move.dmg;
     this.flash = 0.1;
     if (this.d.armor && !move.heavy && this.hp > 0) return;   // armadura: só golpe forte interrompe
@@ -678,6 +696,8 @@ class Enemy extends Entity {
       if (this.timer > w + 0.35) { this.cooldown = 1 + Math.random(); this.setState(this.d.hitRun ? 'retreat' : 'walk', 'walk'); }
     } else if (hero.dead) {
       this.animator.play('idle');
+    } else if (this.state === 'retreat' && this.z > 0) {
+      this.x += this.vx * dt;
     } else {
       this.facing = gapX >= 0 ? 1 : -1;
       const retreating = this.state === 'retreat';
@@ -707,7 +727,7 @@ class Enemy extends Entity {
     const fading = this.dead && this.timer > 0.7 && Math.floor(this.timer * 14) % 2;
     if (this.shot) {
       const q = this.shot, n = Math.floor(this.timer * 20) % 2 * 3;
-      rect(ctx, q.x - 7 + n, q.y - 27, 14 - n * 2, 3, '#19e8ff'); rect(ctx, q.x - 2, q.y - 32 + n, 3, 13 - n * 2, '#ff3dcf');
+      rect(ctx, q.x - 7 + n, q.y - 27, 14 - n * 2, 3, this.d.shot?.[0] || '#19e8ff'); rect(ctx, q.x - 2, q.y - 32 + n, 3, 13 - n * 2, this.d.shot?.[1] || '#ff3dcf');
     }
     drawSprite(this.animator.frame, this, fading ? 0.2 : this.flash > 0 ? 0.55 : 1, this.dead && this.z === 0);
     if (this.dead) return;
@@ -785,14 +805,15 @@ const MOVES = {   // aviso, fim do golpe, fim da ação (segundos)
   punch:   { wind: 0.45, end: 0.6,  total: 0.85, reach: 48, depth: 13, dmg: 12 },
   heavy:   { wind: 0.8,  end: 0.95, total: 1.4,  reach: 66, depth: 17, dmg: 22 },
   charge:  { wind: 0.6,  end: 1.2,  total: 1.5,  reach: 32, depth: 13, dmg: 18 },
-  special: { wind: 0.9,  end: 1.0,  total: 1.6 }
+  special: { wind: 0.9,  end: 1.0,  total: 1.6, ranged: true }
 };
 
 class Boss extends Entity {
   constructor(options) {
     super({ hp: 420, speed: 34, ...options });
     Object.assign(this, { maxHp: 420, art: BossArt.build(), state: 'enter', timer: 0, clock: 0, z: 0, vz: 0, step: 0,
-      pause: 1, stagger: 0, flash: 0, waves: [], pad: 16, remove: false, d: { score: 5000 } });
+      title: 'GENERAL SHADOW', moves: MOVES, pause: 1, stagger: 0,
+      lists: [['punch', 'heavy', 'charge', 'punch', 'special'], ['charge', 'punch', 'special', 'heavy', 'charge', 'special']], flash: 0, waves: [], pad: 16, remove: false, d: { score: 5000 } });
     this.facing = -1;
   }
   get enraged() { return this.hp <= this.maxHp / 2; }
@@ -801,12 +822,12 @@ class Boss extends Entity {
     this.hp = Math.max(0, this.hp - move.dmg);
     this.flash = 0.12;
     if (this.hp === 0) { this.dead = true; this.waves = []; this.go('dead'); }
-    else if (move.heavy && this.stagger <= 0 && !MOVES[this.state]) { this.stagger = 2.5; this.go('hurt'); }
+    else if (move.heavy && this.stagger <= 0 && !this.moves[this.state]) { this.stagger = 2.5; this.go('hurt'); }
   }
   update(dt, hero, heroes = [hero]) {
     const rage = this.enraged && !this.dead ? 1.4 : 1;
     this.clock += dt; this.stagger -= dt; this.flash -= dt;
-    this.timer += dt * (MOVES[this.state] ? rage : 1);
+    this.timer += dt * (this.moves[this.state] ? rage : 1);
     const gapX = hero.x - this.x, gapY = hero.y - this.y;
     const walk = speed => {
       this.x += Math.sign(gapX) * speed * dt;
@@ -830,35 +851,35 @@ class Boss extends Entity {
       if (this.timer > 0.4) this.go('wait');
     } else if (this.state === 'wait') {     // janela de contra-ataque
       if (this.timer > this.pause && !hero.dead) {
-        const list = this.enraged ? ['charge', 'punch', 'special', 'heavy', 'charge', 'special'] : ['punch', 'heavy', 'charge', 'punch', 'special'];
+        const list = this.lists[this.enraged ? 1 : 0];
         this.next = list[this.step++ % list.length];
         this.go('chase');
       }
     } else if (this.state === 'chase') {
       this.facing = gapX >= 0 ? 1 : -1;
-      const m = MOVES[this.next];
-      const ready = this.next === 'special' || (this.next === 'charge' ? Math.abs(gapY) < 6 : Math.abs(gapX) < m.reach - 10 && Math.abs(gapY) < 8);
+      const m = this.moves[this.next];
+      const ready = m.ranged || (this.next === 'charge' ? Math.abs(gapY) < 6 : Math.abs(gapX) < m.reach - 10 && Math.abs(gapY) < 8);
       if (ready) this.go(this.next);
       else if (this.timer > 2.5) { this.next = 'charge'; this.go('charge'); }
       else walk(this.speed * rage);
-    } else if (MOVES[this.state]) {
-      const name = this.state, m = MOVES[name];
+    } else if (this.moves[this.state]) {
+      const name = this.state, m = this.moves[name];
       if (this.timer >= m.wind && this.timer < m.end) {
         if (name === 'charge') { this.x += this.facing * 250 * rage * dt; strike(m); }
-        else if (name !== 'special') strike(m);
-        else if (!this.done) {
-          this.done = true;
-          const lanes = this.enraged ? [this.y, this.y < 198 ? this.y + 16 : this.y - 16] : [this.y];
-          for (const y of lanes) for (const dir of [-1, 1]) this.waves.push({ x: this.x + dir * 24, y, dir });
-        }
+        else if (!m.ranged) strike(m);
+        else if (!this.done) { this.done = true; this.cast(name); }
       }
-      if (this.timer >= m.total) { this.pause = this.enraged ? 0.6 : 1.2; this.go('wait'); }
+      if (this.timer >= m.total) { this.pause = this.enraged ? 0.8 : 1.2; this.go('wait'); }
     }
     if (this.state !== 'enter') this.x = clamp(this.x, 30, W - 30);
     this.y = clamp(this.y, 186, 212);
   }
+  cast() {
+          const lanes = this.enraged ? [this.y, this.y < 198 ? this.y + 16 : this.y - 16] : [this.y];
+          for (const y of lanes) for (const dir of [-1, 1]) this.waves.push({ x: this.x + dir * 24, y, dir });
+  }
   draw() {
-    const A = this.art, s = this.state, m = MOVES[s];
+    const A = this.art, s = this.state, m = this.moves[s];
     let set = A[s] || A.idle;
     if (s === 'enter' || s === 'chase') set = A.walk;
     if (s === 'dead') set = A.hurt;
@@ -889,6 +910,116 @@ class Boss extends Entity {
 }
 Content.bosses.add('shadow', options => new Boss(options));
 
+/* --- Segundo chefe: CYBER OVERLORD --- */
+const OverArt = (rage) => ({
+  cache: null,
+  P: rage ? { ink: '#0a0514', metal: '#6a2338', dark: '#3a1020', light: '#d86070', glow: '#ff3030', core: '#ffd23f' }
+          : { ink: '#0a0514', metal: '#3d5a78', dark: '#1e2f48', light: '#a8c4e0', glow: '#19e8ff', core: '#ff3dcf' },
+  frame({ b = 0, l = 0, f = [13, 0], k = [-12, 0], a = [21, -32], r = [-20, -30], glow = false }) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 112;
+    const g = c.getContext('2d'), P = this.P, line = HeroArt.line;
+    const at = (x, y) => [52 + x, 104 + y];
+    const hip = at(0, -28 + b), neck = at(l, -56 + b), [nx, ny] = neck;
+    const limb = (from, to, size, color) => {
+      const mid = [(from[0] + to[0]) / 2 + 2, (from[1] + to[1]) / 2 + 2];
+      line(g, from, mid, size - 4, P.light); line(g, mid, to, size, color);
+      rect(g, mid[0] - 3, mid[1] - 3, 6, 6, P.glow);
+    };
+    const leg = (foot, color) => {
+      const end = at(foot[0], foot[1] - 6);
+      limb(hip, end, 13, color);
+      rect(g, end[0] - 9, end[1] - 1, 21, 8, P.dark); rect(g, end[0] - 9, end[1] + 4, 21, 2, P.glow);
+    };
+    const arm = (hand, color, dx) => {
+      const end = at(...hand);
+      limb([nx + dx, ny + 6], end, 12, color);
+      rect(g, end[0] - 9, end[1] - 9, 19, 18, P.dark); rect(g, end[0] + 5, end[1] - 7, 5, 14, P.light);
+      rect(g, end[0] - 6, end[1] - 2, 10, 4, glow ? '#ffffff' : P.glow);
+    };
+    leg(k, P.dark); arm(r, P.dark, -12);
+    line(g, hip, neck, 14, P.dark);
+    rect(g, nx - 18, ny - 2, 38, 20, P.metal); rect(g, nx - 18, ny - 2, 38, 3, P.light);
+    rect(g, nx - 5, ny + 3, 13, 13, P.ink); rect(g, nx - 3, ny + 5, 9, 9, glow ? '#ffffff' : P.core);
+    rect(g, hip[0] - 11, hip[1] - 5, 23, 9, P.metal);
+    leg(f, P.metal);
+    rect(g, nx - 9, ny - 18, 22, 16, P.metal); rect(g, nx - 9, ny - 18, 22, 3, P.light);
+    rect(g, nx - 4, ny - 12, 18, 6, P.ink); rect(g, nx - 1, ny - 11, 5, 4, P.glow); rect(g, nx + 7, ny - 11, 5, 4, P.glow);
+    rect(g, nx - 2, ny - 26, 4, 8, P.light); rect(g, nx - 3, ny - 28, 6, 4, P.glow);
+    for (const x of [-27, 14]) {
+      rect(g, nx + x, ny - 8, 16, 15, P.metal); rect(g, nx + x + 3, ny - 5, 10, 3, P.glow);
+      if (rage) for (let i = 0; i < 3; i++) rect(g, nx + x + i * 6, ny - 15 - i % 2 * 4, 4, 9 + i % 2 * 4, P.core);
+    }
+    arm(a, P.metal, 14);
+    return HeroArt.outline(c);
+  },
+  build() {
+    const s = BossArt.build.call(this);   // mesmas poses, corpo e cores próprios
+    return Object.assign(s, { beamWind: s.specialWind, beam: s.punch, blastWind: s.heavyWind, blast: s.special,
+      volleyWind: s.specialWind, volley: s.special, rainWind: s.heavyWind, rain: s.heavyWind });
+  }
+});
+const OVER_MOVES = {
+  punch:  { wind: 0.65, end: 0.8,  total: 1.2, reach: 56, depth: 15, dmg: 20 },
+  charge: { wind: 0.7,  end: 1.3,  total: 1.7, reach: 34, depth: 13, dmg: 18 },
+  beam:   { wind: 1.0,  end: 1.45, total: 2.0, ranged: true },
+  blast:  { wind: 1.1,  end: 1.3,  total: 2.0, ranged: true },
+  volley: { wind: 0.8,  end: 0.9,  total: 1.6, ranged: true },
+  rain:   { wind: 1.2,  end: 1.4,  total: 2.0, ranged: true }
+};
+
+class Overlord extends Boss {
+  constructor(options) {
+    super(options);
+    Overlord.sets = Overlord.sets || [OverArt(false).build(), OverArt(true).build()];
+    Object.assign(this, { title: 'CYBER OVERLORD', hp: 650, maxHp: 650, speed: 30, moves: OVER_MOVES, art: Overlord.sets[0],
+      lists: [['punch', 'beam', 'charge', 'blast', 'volley'], ['rain', 'charge', 'beam', 'blast', 'punch', 'volley', 'rain']],
+      spots: [], d: { score: 10000 } });
+  }
+  update(dt, hero, heroes = [hero]) {
+    const alive = heroes.filter(h => !h.dead);
+    if (this.state === 'rain' && !this.spots.length) this.spots = alive.map(h => ({ x: h.x, y: h.y }));   // marca o chão
+    if (this.state !== 'rain') this.spots = [];
+    super.update(dt, hero, heroes);
+    const m = this.moves[this.state];
+    if (!m || this.timer < m.wind || this.timer >= m.end) return;
+    for (const h of alive) {               // áreas de perigo (hurt já impede dano repetido)
+      const dx = h.x - this.x, dy = Math.abs(h.y - this.y);
+      const hit = this.state === 'beam' ? dx * this.facing > 0 && dy < 9 && h.z < 30
+        : this.state === 'blast' ? Math.hypot(dx / 78, dy / 24) < 1 && h.z < 24
+        : this.state === 'rain' && h.z < 30 && this.spots.some(p => Math.abs(h.x - p.x) < 18 && Math.abs(h.y - p.y) < 8);
+      if (hit) h.hurt(this.state === 'rain' ? 16 : 18, this.x);
+    }
+  }
+  cast(name) {
+    if (name !== 'volley') return;
+    const lanes = this.enraged ? [this.y, this.y < 198 ? this.y + 18 : this.y - 18] : [this.y];
+    lanes.forEach((y, i) => { for (const dir of [-1, 1]) this.waves.push({ x: this.x + dir * (26 - i * 50), y, dir }); });
+  }
+  draw() {
+    this.art = Overlord.sets[this.enraged ? 1 : 0];
+    const m = this.moves[this.state], on = m && this.timer >= m.wind && this.timer < m.end;
+    const color = this.enraged ? '#ff3030' : '#19e8ff', x = this.x, y = this.y;
+    const ring = (cx, cy, rx, fill) => {
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx, rx * 0.3, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = fill ? '#ffffff' : color; ctx.lineWidth = fill ? 4 : 2; ctx.stroke();
+    };
+    if (this.state === 'blast' && this.timer < m.end) ring(x, y, 78, on);
+    if (this.state === 'rain' && this.timer < m.end) for (const p of this.spots) { ring(p.x, p.y, 18, on); if (on) rect(ctx, p.x - 4, 0, 8, p.y, color); }
+    super.draw();
+    if (this.state === 'beam' && this.timer < m.end) {
+      const len = this.facing > 0 ? W - x : x;
+      rect(ctx, this.facing > 0 ? x + 20 : 0, y - (on ? 38 : 31), Math.max(0, len - 20), on ? 16 : 2, color);
+      if (on) rect(ctx, this.facing > 0 ? x + 20 : 0, y - 33, Math.max(0, len - 20), 6, '#ffffff');
+    }
+    if (!this.dead) for (let i = 0; i < (this.enraged ? 5 : this.state === 'enter' ? 8 : 2); i++) {   // faíscas
+      const a = this.clock * 5 + i * 2.4;
+      rect(ctx, x + Math.cos(a) * 34, y - 50 + Math.sin(a * 1.7) * 38, 2, 7, color);
+    }
+  }
+}
+Content.bosses.add('overlord', options => new Overlord(options));
+
 /* --- Partida: surgimento, colisões, efeitos e pontuação --- */
 class Battle {
   constructor() {
@@ -896,12 +1027,23 @@ class Battle {
     this.heroes = [this.hero];
     Object.assign(this, { enemies: [], sparks: [], score: 0, kills: 0, spawned: 0, wait: 1, stop: 0, shake: 0, time: 0, phase: 'stage', progress: 0, phaseTime: 0, boss: null });
     this.stage = Content.stages.create(Run.stage);
-    Object.assign(this, { score: Run.score, kills: Run.kills, wave: 0, queue: null,
+    Object.assign(this, { score: Run.score, kills: Run.kills, wave: 0, queue: null, healed: false, blasts: [], drop: 2,
       props: this.stage.props.map(([type, x, y]) => new Prop(type, x, y)) });
     this.stage.bg.scroll = 0;
+    if (Run.bossOnly) this.toArena();
   }
   setPhase(phase) { this.phase = phase; this.phaseTime = 0; }
+  toArena() {   // direto ao chefe: sem ondas nem obstáculos
+    const { length, waves, bg } = this.stage;
+    Object.assign(this, { progress: length, wave: waves ? waves.length : 0, queue: null, props: [] });
+    bg.scroll = length;
+    this.setPhase('warning');
+  }
   skipToBoss() {
+    const w = this.stage.waves;
+    if (this.stage.boss && w && this.wave === w.length - 1 && this.progress >= w[this.wave].at) {   // segundo toque: chefe
+      this.wave = w.length; this.enemies = []; this.queue = null; this.setPhase('warning'); return;
+    }
     const { waves, length } = this.stage;
     const target = waves ? waves[waves.length - 1].at : length;
     this.props.forEach(p => (p.x -= target - this.progress));
@@ -922,6 +1064,7 @@ class Battle {
         this.heroes.forEach(h => (h.x -= d)); this.progress += d; bg.scroll = this.progress;
         this.enemies.forEach(e => { e.x -= d; if (e.shot) e.shot.x -= d; });
         this.props.forEach(p => (p.x -= d));
+        this.blasts.forEach(b => (b.x -= d));
       }
       if (next && !this.queue && this.progress >= next.at) this.queue = [...next.list];
       if (this.queue && !this.queue.length && !this.enemies.length) { this.queue = null; this.wave++; }
@@ -931,6 +1074,7 @@ class Battle {
     } else if (this.phase === 'warning' && !this.enemies.length && !hero.dead) {
       this.boss = Content.bosses.create(this.stage.boss, { x: W + 60, y: 198 });
       this.enemies.push(this.boss);
+      if (team.length > 1) this.boss.hp = this.boss.maxHp = Math.round(this.boss.maxHp * 1.5);   // vida cooperativa
       team.forEach(h => { h.hp = Math.min(100, h.hp + 40); h.z = h.vz = 0; h.facing = 1; h.setState('idle'); });
       this.setPhase('intro');
     } else if (this.phase === 'intro' && this.phaseTime > 2.4) {
@@ -940,12 +1084,42 @@ class Battle {
       this.setPhase('defeated');
     } else if (this.phase === 'defeated' && this.phaseTime > 3) {
       this.setPhase('victory');
-      Settings.data.stage1Done = true;
-      Settings.save();
+      if (!Run.bossOnly) { Settings.data.stage1Done = true; Settings.save(); }   // não altera a campanha
     }
   }
-  spawn() {
-    if (this.stage.waves) {
+  hazards(dt) {
+    const { stage } = this, team = this.heroes.filter(h => !h.dead);
+    for (const p of this.props) {
+      if (p.type !== 'pipe' && p.type !== 'acid') continue;
+      if (p.type === 'pipe') p.on = this.time % 3 > 2;
+      else p.on = true;
+      if (p.on) for (const h of team) if (Math.abs(h.x - p.x) < p.w / 2 && Math.abs(h.y - p.y) < 8 && h.z < 6) h.hurt(p.type === 'pipe' ? 10 : 6, p.x);
+    }
+    if (stage.final && this.wave === stage.waves.length - 1 && this.queue && !this.healed) {   // fôlego antes do final
+      this.healed = true;
+      team.forEach(h => (h.hp = Math.min(100, h.hp + 40)));
+    }
+    if (stage.final && this.wave === stage.waves.length - 1 && this.queue && team.length && (this.drop = (this.drop ?? 2) - dt) <= 0) {
+      const h = team[Math.floor(Math.random() * team.length)];
+      this.blasts.push({ x: h.x, y: h.y, t: -1 });
+      this.drop = 2.4;
+    }
+    for (const b of this.blasts) {
+      b.t += dt;
+      if (b.done || b.t < 0) continue;
+      b.done = true;
+      this.shake = 0.2;
+      const near = o => Math.abs(o.x - b.x) < 38 && Math.abs(o.y - b.y) < 13;
+      team.forEach(h => { if (near(h) && h.z < 24) h.hurt(14, b.x); });
+      for (const e of this.enemies) {
+        if (e.dead || e === this.boss || !near(e)) continue;
+        e.hurt({ dmg: 35, heavy: true }, e.x < b.x ? -1 : 1);
+        if (e.dead) { this.score += e.d.score; this.kills++; }
+      }
+    }
+    this.blasts = this.blasts.filter(b => b.t < 0.35);
+  }
+  spawn() {    if (this.stage.waves) {
       const left = this.spawned % 2 === 1;
       const e = Content.enemies.create(this.queue.shift(), { x: left ? -24 : W + 24, y: 188 + Math.random() * 22 });
       e.slot = this.spawned++;
@@ -1010,6 +1184,7 @@ class Battle {
       }
     }
 
+    this.hazards(dt);
     for (const p of this.props) {
       p.flash -= dt;
       this.heroes.forEach(h => p.push(h));
@@ -1024,7 +1199,7 @@ class Battle {
             (!move.around && front < -8) || Math.abs(p.y - hero.y) > 13) continue;
         hero.hits.add(p);
         this.spark(p.x, p.y - 14, false);
-        if (p.hit(move.dmg)) { this.score += p.score; hero.hp = Math.min(100, hero.hp + (p.heal || 0)); this.spark(p.x, p.y - 12, true); }
+        if (p.hit(move.dmg)) { this.score += p.score; hero.hp = Math.min(100, hero.hp + (p.heal || 0)); this.spark(p.x, p.y - 12, true); if (p.boom) this.blasts.push({ x: p.x, y: p.y, t: 0 }); }
       }
       this.props = this.props.filter(p => !PROPS[p.type].hp || p.hp > 0);
     }
@@ -1035,7 +1210,7 @@ class Battle {
         if (e.dead || hero.hits.has(e) || (move.around ? Math.abs(front) : front) > move.reach + pad || (!move.around && front < -8) ||
             Math.abs(e.y - hero.y) > (move.around ? 20 : 11) + pad / 4 || Math.abs(e.z - hero.z) > 38 + pad) continue;
         hero.hits.add(e);
-        e.hurt(move, hero.facing);
+        if (e.hurt(move, hero.facing) === false) continue;
         this.spark(e.x - hero.facing * 6, e.y - 26 - e.z, move.heavy);
         this.score += 10;
         if (e.dead) { this.score += e.d.score; this.kills++; }
@@ -1048,7 +1223,17 @@ class Battle {
     ctx.save();
     if (this.shake > 0) ctx.translate(Math.round(Math.sin(this.time * 90) * 2), 0);
     this.stage.bg.draw(this.time);
-    [...this.heroes, ...this.enemies, ...this.props].sort((a, b) => a.y - b.y).forEach(e => e.draw());
+    [...this.heroes, ...this.enemies, ...this.props].sort((a, b) => (a.y - (a.flat ? 100 : 0)) - (b.y - (b.flat ? 100 : 0))).forEach(e => e.draw());
+    for (const b of this.blasts) {
+      if (b.t < 0) {                                 // aviso antes de explodir
+        ctx.strokeStyle = '#d8ff4a'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(b.x, b.y, 34, 11, 0, 0, Math.PI * 2); ctx.stroke();
+        rect(ctx, b.x - 4, b.y + b.t * 160 - 8, 8, 12, '#d8b81f');
+      } else {
+        const r = 10 + b.t * 90;
+        [['#ff8030', 1], ['#d8ff4a', 0.6], ['#ffffff', 0.25]].forEach(([col, k]) => rect(ctx, b.x - r * k, b.y - 14 - r * k * 0.6, r * k * 2, r * k * 1.2, col));
+      }
+    }
+    if (this.stage.final && this.wave === this.stage.waves.length - 1 && this.queue) Font.center('CONTAMINAÇÃO CRÍTICA!', 80, '#d8ff4a', 2);
     for (const p of this.sparks) {
       const r = Math.round(p.size * (0.4 + p.t * 5));
       rect(ctx, p.x - r, p.y - 1, r * 2, 3, COLORS.yellow);
@@ -1107,21 +1292,71 @@ const NeonCity = {
       }
     });
   },
-  draw(t) {
+  paint() {
     for (const { c, speed } of this.layers) {
       const o = Math.round((this.scroll * speed) % W);
       ctx.drawImage(c, -o, 0);
       if (o) ctx.drawImage(c, W - o, 0);
     }
+  },
+  draw(t) {
+    this.paint();
     const o = (this.scroll * 0.6) % W;                               // placa piscante
     if (Math.sin(t * 5) > -0.6) for (const x of [W - o, W * 2 - o]) Font.draw('NEON CITY', x - 100, 60, '#ff3dcf', 2);
+  }
+};
+
+/* ===== FASE 3: TOXIC WASTELAND ===== */
+const ToxicCity = {
+  layers: [], scroll: 0, layer: NeonCity.layer,
+  build() {
+    this.layers = [];
+    this.layer(0, c => ['#06100b', '#0b1c10', '#122c15', '#1f431a', '#365c1e'].forEach((col, i) => rect(c, 0, i * 36, W, 36, col)));
+    this.layer(0.2, c => {                                       // fábricas
+      for (let x = 0, i = 0; x < W; x += 64, i++) {
+        const top = 88 + (i * 29) % 36;
+        rect(c, x + 2, top, 56, 100, '#0f2414'); rect(c, x + 12, top - 28, 9, 30, '#0f2414'); rect(c, x + 34, top - 18, 9, 20, '#0f2414');
+        rect(c, x + 12, top - 28, 9, 3, '#b6ff2a');
+        for (let k = 0; k < 4; k++) rect(c, x + 8 + k * 12, top + 10, 5, 4, '#8fbf2a');
+      }
+    });
+    this.layer(0.55, c => {                                      // prédios destruídos
+      for (let x = 0, i = 0; x < W; x += 48, i++) {
+        const top = 96 + (i * 41) % 44;
+        rect(c, x + 3, top, 40, 80, '#1b241b');
+        for (let k = 0; k < 40; k += 8) rect(c, x + 3 + k, top - ((k * 7 + i * 13) % 17), 8, 18, '#1b241b');
+        for (let y = top + 8; y < 160; y += 14) { rect(c, x + 9, y, 7, 8, '#050805'); rect(c, x + 27, y, 7, 8, (y + i) % 3 ? '#050805' : '#5a7a1e'); }
+      }
+    });
+    this.layer(1, c => {
+      rect(c, 0, 166, W, 15, '#2f9e2a'); rect(c, 0, 166, W, 2, '#d8ff4a');        // rio químico
+      rect(c, 0, 180, W, 8, '#4a4f3a'); rect(c, 0, 188, W, 28, '#22261c');
+      for (let x = 0; x < W; x += 32) { rect(c, x + 6, 191 + (x % 3) * 7, 14, 1, '#0a0d08'); rect(c, x + 22, 180, 2, 8, '#22261c'); }
+      for (let x = 30; x < W; x += 128) { rect(c, x, 128, 8, 54, '#5a6a5a'); rect(c, x - 3, 126, 14, 5, '#8a9a7a'); }
+    });
+  },
+  draw(t) {
+    NeonCity.paint.call(this);
+    for (let x = 0; x < W; x += 24) rect(ctx, x + Math.sin(t * 2 + x) * 6, 171 + (x % 5), 9, 2, '#b6ff2a');
+    ctx.globalAlpha = 0.22;
+    for (let i = 0; i < 12; i++) {                               // fumaça dos canos e névoa
+      const life = (t * 0.4 + i / 12) % 1, x = 34 + (i % 3) * 128 - ((this.scroll % 128));
+      rect(ctx, x - life * 14, 122 - life * 60, 5 + life * 16, 5 + life * 10, '#a8d890');
+    }
+    for (let i = 0; i < 3; i++) rect(ctx, ((t * (8 + i * 5)) % (W + 160)) - 160, 110 + i * 34, 160, 14, '#7fd04a');
+    ctx.globalAlpha = 0.8;
+    for (let i = 0; i < 18; i++) rect(ctx, (i * 71 + t * 9) % W, 200 - ((i * 37 + t * (10 + i % 5)) % 160), 2, 2, '#d8ff4a');
+    ctx.globalAlpha = 1;
   }
 };
 
 const PROPS = {
   car:    { w: 66, d: 6, h: 28, hp: 0 },
   crate:  { w: 20, d: 6, h: 20, hp: 30, score: 50, heal: 15 },
-  barrel: { w: 16, d: 6, h: 22, hp: 20, score: 120 }
+  barrel: { w: 16, d: 6, h: 22, hp: 20, score: 120 },
+  toxbarrel: { w: 16, d: 6, h: 22, hp: 20, score: 150, boom: true },
+  pipe: { w: 14, d: 0, h: 0, hp: 0 },
+  acid: { w: 46, d: 0, h: 0, hp: 0, flat: true }
 };
 class Prop {
   constructor(type, x, y) { Object.assign(this, PROPS[type], { type, x, y, flash: 0 }); }
@@ -1135,6 +1370,15 @@ class Prop {
   }
   draw() {
     const x = Math.round(this.x), y = this.y, w = this.w;
+    if (this.type === 'acid') {
+      rect(ctx, x - 23, y - 4, 46, 9, '#3fbf2a'); rect(ctx, x - 17, y - 6, 34, 13, '#3fbf2a'); rect(ctx, x - 12, y - 2, 9, 3, '#d8ff4a'); rect(ctx, x + 7, y + 1, 5, 3, '#d8ff4a');
+      return;
+    }
+    if (this.type === 'pipe') {
+      rect(ctx, x - 5, y - 10, 10, 12, '#6a7a6a'); rect(ctx, x - 7, y - 12, 14, 4, this.on ? '#ff6030' : '#a0b090');
+      if (this.on) { ctx.globalAlpha = 0.7; for (let i = 0; i < 5; i++) rect(ctx, x - 5 - i, y - 20 - i * 9, 10 + i * 2, 7, '#e0ffd0'); ctx.globalAlpha = 1; }
+      return;
+    }
     drawShadow(x, y, this.type === 'car' ? -130 : 0);
     ctx.globalAlpha = this.flash > 0 ? 0.5 : 1;
     if (this.type === 'car') {
@@ -1145,7 +1389,9 @@ class Prop {
       rect(ctx, x - 10, y - 20, w, 20, '#5a3520'); rect(ctx, x - 8, y - 18, 16, 16, '#b87a3c');
       for (let i = 0; i < 16; i += 2) rect(ctx, x - 8 + i, y - 18 + i, 3, 3, '#5a3520');
     } else {
-      rect(ctx, x - 8, y - 22, w, 22, '#2f8f4e'); rect(ctx, x - 5, y - 21, 3, 20, '#5cf26b');
+      const toxic = this.type === 'toxbarrel';
+      rect(ctx, x - 8, y - 22, w, 22, toxic ? '#d8b81f' : '#2f8f4e'); rect(ctx, x - 5, y - 21, 3, 20, toxic ? '#fff080' : '#5cf26b');
+      if (toxic) rect(ctx, x - 1, y - 15, 6, 6, '#0a1408');
       rect(ctx, x - 9, y - 18, 18, 3, '#33394a'); rect(ctx, x - 9, y - 7, 18, 3, '#33394a');
     }
     ctx.globalAlpha = 1;
@@ -1154,8 +1400,8 @@ class Prop {
 
 /* Para criar o chefe 2: registre-o em Content.bosses e informe o id em "boss". */
 const STAGES = {
-  sewer: { number: 1, name: 'ESGOTO', bg: City, length: 1600, boss: 'shadow', waves: null, props: [] },
-  neon: { number: 2, name: 'NEON CITY', bg: NeonCity, length: 1600, boss: null,
+  sewer: { next: 'neon', number: 1, name: 'ESGOTO', bg: City, length: 1600, boss: 'shadow', waves: null, props: [] },
+  neon: { next: 'wasteland', number: 2, name: 'NEON CITY', bg: NeonCity, length: 1600, boss: 'overlord',
     waves: [
       { at: 200, list: ['punk', 'punk'] },
       { at: 500, list: ['punk', 'punk', 'brute'] },
@@ -1167,8 +1413,23 @@ const STAGES = {
     props: [['car', 300, 186], ['crate', 420, 204], ['barrel', 450, 188], ['crate', 700, 192], ['car', 900, 186],
       ['barrel', 1010, 206], ['crate', 1300, 200], ['barrel', 1330, 200], ['car', 1500, 186], ['crate', 1760, 190]] }
 };
+/* Chefe 3 futuro: registre em Content.bosses e informe o id em "boss". */
+STAGES.wasteland = { number: 3, name: 'TOXIC WASTELAND', bg: ToxicCity, length: 1700, boss: null, final: true,
+  waves: [
+    { at: 220, list: ['toxic', 'toxic'] },
+    { at: 560, list: ['toxic', 'acid', 'toxic'] },
+    { at: 900, list: ['wbrute', 'toxic', 'acid'] },
+    { at: 1280, list: ['acid', 'acid', 'toxic', 'wbrute'] },
+    { at: 1700, list: ['toxic', 'acid', 'wbrute', 'toxic', 'acid', 'wbrute'] }
+  ],
+  props: [['toxbarrel', 310, 190], ['acid', 430, 204], ['pipe', 520, 188], ['toxbarrel', 730, 206], ['crate', 760, 190], ['acid', 880, 192],
+    ['pipe', 1050, 200], ['toxbarrel', 1120, 188], ['acid', 1360, 208], ['crate', 1450, 190], ['toxbarrel', 1600, 204], ['pipe', 1800, 196], ['toxbarrel', 1960, 188]] };
 Object.entries(STAGES).forEach(([id, stage]) => Content.stages.add(id, () => stage));
-const Run = { stage: 'sewer', score: 0, kills: 0 };   // o que passa de uma fase para outra
+/* Fases com chefe aparecem sozinhas no menu e na sala */
+const BOSS_NAMES = { shadow: 'GENERAL SHADOW', overlord: 'CYBER OVERLORD' };
+const bossList = () => Object.entries(STAGES).filter(([, s]) => s.boss)
+  .map(([id, s]) => ({ id, label: `FASE ${s.number}: ${BOSS_NAMES[s.boss] || s.boss}` }));
+const Run = { stage: 'sewer', score: 0, kills: 0, bossOnly: false };   // o que passa de uma fase para outra
 
 Battle.types = ENEMIES;
 
@@ -1176,7 +1437,10 @@ Battle.types = ENEMIES;
 class Menu {
   constructor(items) { this.items = items; this.focus = 0; }
   box(i) {
-    if (this.layout) { const { top, gap, w, h } = this.layout; return { x: Math.round((W - w) / 2), y: top + i * gap, w, h }; }
+    if (this.layout) {
+      const { top, gap, w, h, cols = 1 } = this.layout, full = cols * w + (cols - 1) * 8;
+      return { x: Math.round((W - full) / 2) + (i % cols) * (w + 8), y: top + Math.floor(i / cols) * gap, w, h };
+    }
     const gap = this.items.length > 3 ? 27 : 33;
     const top = this.items.length > 3 ? 62 : 120;
     const w = this.items.length > 3 ? 210 : 140;
@@ -1236,21 +1500,43 @@ function drawTitle(t) {
 
 const Scenes = {
   menu() {
-    const start = stage => { Object.assign(Run, { stage, score: 0, kills: 0 }); Game.go(stage === 'neon' ? 'transition' : 'play'); };
+    const start = stage => { Object.assign(Run, { stage, score: 0, kills: 0, bossOnly: false }); Game.go(stage === 'sewer' ? 'play' : 'transition'); };
     const menu = new Menu([
       { label: 'JOGAR SOZINHO', action: () => start('sewer') },
       { label: 'MULTIPLAYER ONLINE', action: () => Game.go('online') },
       { label: 'FASE 2', action: () => start('neon') },
+      { label: 'FASE 3', action: () => start('wasteland') },
+      { label: 'CHEFES', action: () => Game.go('bosses') },
       { label: 'OPÇÕES', action: () => Game.go('options') }
     ]);
-    menu.layout = { top: 118, gap: 24, w: 150, h: 20 };
+    menu.layout = { top: 122, gap: 27, w: 150, h: 22, cols: 2 };
     return {
-      update: () => { if (Input.pressed.has('neon')) start('neon'); else menu.update(); },
+      update: () => { if (Input.pressed.has('toxic')) start('wasteland'); else if (Input.pressed.has('neon')) start('neon'); else menu.update(); },
       tap: (p, s) => menu.tap(p, s),
       hover: p => menu.hover(p),
       draw(t) {
         City.scroll = 0; City.draw(t); drawTitle(t); menu.draw();
         if (Settings.data.stage1Done) Font.center('FASE 1 CONCLUÍDA', 106, COLORS.green);
+      }
+    };
+  },
+
+  bosses() {
+    const fight = stage => { Object.assign(Run, { stage, score: 0, kills: 0, bossOnly: true }); Game.go('play'); };
+    const menu = new Menu([
+      ...bossList().map(({ id, label }) => ({ label, action: () => fight(id) })),
+      { label: 'VOLTAR', action: () => Game.go('menu') }
+    ]);
+    menu.layout = { top: 80, gap: 32, w: 250, h: 25 };
+    return {
+      update() { if (Input.pressed.has('back')) Game.go('menu'); else menu.update(); },
+      tap: (p, s) => menu.tap(p, s),
+      hover: p => menu.hover(p),
+      draw(t) {
+        City.scroll = 0; City.draw(t);
+        ctx.globalAlpha = 0.7; rect(ctx, 0, 0, W, H, COLORS.ink); ctx.globalAlpha = 1;
+        Font.center('CHEFES', 36, COLORS.yellow, 3);
+        menu.draw();
       }
     };
   },
@@ -1299,10 +1585,11 @@ const Scenes = {
     return {
       update(dt) { if ((time += dt) > 3) Game.go('play'); },
       draw(t) {
-        NeonCity.scroll = time * 60; NeonCity.draw(t);
+        const next = Content.stages.create(Run.stage);
+        next.bg.scroll = time * 60; next.bg.draw(t);
         rect(ctx, 0, 70, W, 66, COLORS.ink);
-        Font.center('FASE 2', 80, COLORS.white, 2);
-        Font.center('NEON CITY', 102, Math.floor(time * 6) % 2 ? '#19e8ff' : '#ff3dcf', 4);
+        Font.center(`FASE ${next.number}`, 80, COLORS.white, 2);
+        Font.center(next.name, 102, Math.floor(time * 6) % 2 ? '#19e8ff' : '#d8ff4a', 3);
         const open = Math.max(0, 1 - time * 2, time * 2 - 5);           // cortina
         rect(ctx, 0, 0, W * open / 2, H, COLORS.ink); rect(ctx, W - W * open / 2, 0, W * open / 2, H, COLORS.ink);
       }
@@ -1315,7 +1602,7 @@ const Scenes = {
     const test = () => ({ x: W - 78, y: 8, w: 70, h: 22 });
     const inside = (p, r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
     const battle = new Battle(), hero = battle.hero, stage = battle.stage;
-    const nextStage = () => { Object.assign(Run, { stage: 'neon', score: battle.score, kills: battle.kills }); Game.go('transition'); };
+    const nextStage = () => { Object.assign(Run, { stage: stage.next, score: battle.score, kills: battle.kills }); Game.go('transition'); };
     const menu = new Menu([
       { label: 'REINICIAR', action: () => Game.go('play') },
       { label: 'MENU', action: () => Game.go('menu') }
@@ -1333,14 +1620,14 @@ const Scenes = {
         if (over) {   // só Enter ou toque confirmam, para não reiniciar sem querer
           const n = menu.items.length, k = Input.pressed;
           if (k.has('up') || k.has('down')) { menu.focus = (menu.focus + (k.has('up') ? n - 1 : 1)) % n; auto = Infinity; }
-          if (battle.phase === 'victory' && stage.number === 1 && (auto -= dt) <= 0) { nextStage(); return; }
+          if (battle.phase === 'victory' && stage.next && !Run.bossOnly && (auto -= dt) <= 0) { nextStage(); return; }
           if (Input.pressed.has('confirm')) menu.items[menu.focus].action();
           return;
         }
         if (Input.pressed.has('boss') && battle.phase === 'stage') battle.skipToBoss();
         battle.update(dt);
         if (battle.phase === 'victory') {
-          if (stage.number === 1) menu.items.unshift({ label: 'PRÓXIMA FASE', action: nextStage });
+          if (stage.next && !Run.bossOnly) menu.items.unshift({ label: 'PRÓXIMA FASE', action: nextStage });
           over = true; Input.reset(); return;
         }
         if (hero.dead && (downTime += dt) > 1.4) { over = true; Input.reset(); }
@@ -1363,8 +1650,8 @@ const Scenes = {
           ctx.globalAlpha = 0.75; rect(ctx, 0, 0, W, H, COLORS.ink); ctx.globalAlpha = 1;
           const won = battle.phase === 'victory';
           Font.center(won ? 'VITÓRIA!' : 'GAME OVER', 44, won ? COLORS.yellow : COLORS.orange, 5);
-          if (won) Font.center(`FASE ${stage.number} CONCLUÍDA`, 82, COLORS.green);
-          if (won && stage.number === 1 && auto < 5.1) Font.center(`NEON CITY EM ${Math.ceil(auto)}`, 108, '#19e8ff');
+          if (won) Font.center(Run.bossOnly ? 'CHEFE DERROTADO' : `FASE ${stage.number} CONCLUÍDA`, 82, COLORS.green);
+          if (won && stage.next && !Run.bossOnly && auto < 5.1) Font.center(`${Content.stages.create(stage.next).name} EM ${Math.ceil(auto)}`, 108, '#19e8ff');
           Font.center(`PONTOS ${battle.score}  K.O. ${battle.kills}`, 96, COLORS.white);
           menu.draw();
           return;
@@ -1373,7 +1660,7 @@ const Scenes = {
         rect(ctx, 111, 12, 40 * clamp(1 - hero.charge / SPECIAL_COOLDOWN, 0, 1), 3, '#a54bd8');
         const phase = battle.phase, boss = battle.boss;
         if (phase === 'stage') {
-          button(skip(), stage.waves ? 'IR AO FIM' : 'IR AO CHEFE');
+          button(skip(), !stage.boss || (stage.waves && battle.wave < stage.waves.length - 1) ? 'IR AO FIM' : 'IR AO CHEFE');
           Font.center(`FASE ${stage.number}: ${stage.name}`, 46, COLORS.white);
           rect(ctx, W / 2 - 41, 56, 82, 4, COLORS.ink);
           rect(ctx, W / 2 - 40, 57, 80 * battle.progress / stage.length, 2, COLORS.yellow);
@@ -1384,7 +1671,7 @@ const Scenes = {
         } else if (phase === 'cleared') Font.center('ÁREA LIMPA!', 80, COLORS.green, 3);
         else if (phase === 'warning') Font.center('PERIGO! LIMPE A ÁREA', 52, COLORS.orange);
         else if (boss) {
-          Font.center('GENERAL SHADOW', 44, boss.enraged ? '#ff3d6e' : COLORS.white);
+          Font.center(boss.title, 44, boss.enraged ? '#ff3d6e' : COLORS.white);
           rect(ctx, W / 2 - 132, 53, 264, 9, COLORS.ink);
           rect(ctx, W / 2 - 130, 55, 260 * boss.hp / boss.maxHp, 5, boss.enraged ? '#ff3d6e' : '#a54bd8');
         }
@@ -1393,7 +1680,8 @@ const Scenes = {
           rect(ctx, 0, 76, W, 40, COLORS.ink);
           rect(ctx, 0, 76, W, 2, COLORS.orange); rect(ctx, 0, 114, W, 2, COLORS.orange);
           Font.center(banner, 86, Math.floor(battle.phaseTime * 6) % 2 ? COLORS.yellow : COLORS.white, 3);
-          if (phase === 'defeated') Font.center('+5000 PONTOS', 122, COLORS.green, 2);
+          if (phase === 'intro') Font.center(boss.title, 122, '#19e8ff', 2);
+          if (phase === 'defeated') Font.center(`+${boss.d.score} PONTOS`, 122, COLORS.green, 2);
         }
         button(back, '< MENU');
         button(test(), 'LEVAR DANO');
@@ -1427,6 +1715,7 @@ const Game = {
     canvas.style.height = `${Math.floor(H * scale)}px`;
     City.build();
     NeonCity.build();
+    ToxicCity.build();
   },
   loop(now) {
     this.acc += Math.min(0.1, (now - this.last) / 1000 || 0);

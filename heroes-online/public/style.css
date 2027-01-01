@@ -63,3 +63,4 @@ html.phone-portrait #rotate { display: flex; }
 #mp-code { font-size: 30px; letter-spacing: 6px; color: #5cf26b; user-select: text; -webkit-user-select: text; }
 #mp-status::before { content: "● "; color: #f2602b; }
 #mp-status[data-ok="true"]::before { color: #5cf26b; }
+.card select { min-height: 40px; margin: 3px; padding: 6px; max-width: 100%; font: inherit; }

@@ -35,6 +35,7 @@ const Lobby = (() => {
   const entered = res => {
     if (res.error) { saveSeat(null); view(false); return; }
     saveSeat(res);
+    if (res.playing === false && Game.forceW) { Coop.stop(); return Game.go('online'); }   // partida acabou enquanto estava fora
     ready = false;
     $('mp-code').textContent = res.code;
     view(true);
@@ -51,6 +52,10 @@ const Lobby = (() => {
     }));
     ready = !!state.players[seat?.slot]?.ready;
     $('mp-ready').textContent = ready ? 'Cancelar pronto' : 'Estou pronto';
+    const select = $('mp-mode');
+    if (select.options.length === 1) for (const { id, label } of bossList()) select.add(new Option(`Chefe: ${label}`, id));
+    select.value = state.mode;
+    select.disabled = seat?.slot !== 0;
     $('mp-start').hidden = seat?.slot !== 0;
     $('mp-start').disabled = !friendHere;
     $('mp-hint').textContent = !friendHere ? 'Envie o código para um amigo.'
@@ -60,7 +65,7 @@ const Lobby = (() => {
 
   function connect() {
     if (socket) return socket.connect();
-    socket = io(SERVER, { autoConnect: false });
+    socket = io(SERVER, { autoConnect: false, transports: ['websocket', 'polling'], tryAllTransports: true });
     socket.on('connect', () => {
       status('Conectado', true);
       message('');
@@ -71,6 +76,7 @@ const Lobby = (() => {
     socket.on('room:state', render);
     socket.on('match:start', data => Coop.start(socket, seat.slot, data));
     socket.on('match:state', data => Coop.receive(data));
+    socket.on('match:delta', data => Coop.delta(data));
     socket.on('room:notice', message);
     socket.on('room:replaced', () => { saveSeat(null); view(false); message('Sua sessão foi aberta em outra aba.'); });
     socket.connect();
@@ -82,6 +88,7 @@ const Lobby = (() => {
     send('room:join', { code: $('mp-input').value.trim().toUpperCase() }, entered);
   };
   $('mp-start').onclick = () => send('match:start', {});
+  $('mp-mode').onchange = e => send('room:mode', { mode: e.target.value });
   $('mp-ready').onclick = () => send('room:ready', { ready: !ready });
   $('mp-leave').onclick = () => send('room:leave', {}, () => { saveSeat(null); view(false); message(''); });
   $('mp-share').onclick = async () => {
@@ -114,8 +121,11 @@ const Lobby = (() => {
       pinger = setInterval(() => {
         if (!socket.connected) return;
         const t = performance.now();
-        socket.emit('net:ping', {}, () => { Coop.view.ping = Math.round(performance.now() - t); status(`Conectado · ${Coop.view.ping} ms`, true); });
-      }, 3000);
+        socket.timeout(4000).emit('net:ping', {}, err => {   // ida e volta real até o servidor
+          Coop.view.ping = err ? '--' : Math.round(performance.now() - t);
+          status(`Conectado · ${Coop.view.ping} ms`, true);
+        });
+      }, 2000);
     },
     hide() { $('lobby').hidden = true; },
     close() {   // voltar ao menu encerra a participação na sala
