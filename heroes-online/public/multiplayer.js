@@ -47,7 +47,9 @@ const Lobby = (() => {
 
   function connect() {
     if (socket) return socket.connect();
-    socket = io({ autoConnect: false });
+    socket = io('https://tmnt-multiplayer-leandro.onrender.com', {
+  autoConnect: false
+});
     socket.on('connect', () => {
       status('Conectado', true);
       message('');
