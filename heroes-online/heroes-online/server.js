@@ -10,7 +10,10 @@ let running = 0;
 const app = express();
 app.use(express.static(path.join(__dirname, 'public')));   // só a pasta pública é servida
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 2000, pingInterval: 8000, pingTimeout: 6000 });
+// Sites que podem se conectar (para mudar: variável ALLOWED_ORIGINS, separada por vírgulas)
+const ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://frabjous-pothos-ac8d20.netlify.app')
+  .split(',').map(o => o.trim().replace(/\/$/, ''));
+const io = new Server(server, { maxHttpBufferSize: 2000, pingInterval: 8000, pingTimeout: 6000, cors: { origin: ORIGINS } });
 
 // Limite de mensagens: janela fixa por chave
 const hits = new Map();
@@ -45,7 +48,7 @@ io.on('connection', socket => {
     const { room, slot } = result;
     seat = { room, slot };
     socket.join(room.code);
-    reply({ code: room.code, slot, token: room.players[slot].token });
+    reply({ code: room.code, slot, token: room.players[slot].token, playing: !!room.match });
     broadcast(room, notice && `Jogador ${slot + 1} ${notice}`);
   };
   // Toda entrada é validada: função de resposta, limite e tipo dos dados
@@ -66,7 +69,10 @@ io.on('connection', socket => {
       io.sockets.sockets.get(result.oldSocket)?.disconnect(true);
     }
     enter(result, reply, 'reconectou.');
-    if (seat?.room.match) socket.emit('match:start', seat.room.match.info());
+    if (seat?.room.match) {
+      socket.emit('match:start', seat.room.match.info());
+      seat.room.match.resync();
+    }
   });
   on('room:ready', ({ ready }, reply) => {
     if (!seat) return reply({ error: 'Você não está em uma sala.' });

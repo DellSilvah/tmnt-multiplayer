@@ -2,6 +2,17 @@
 // Cliente multiplayer: sala de espera (a sincronização da partida entra na próxima etapa)
 const Lobby = (() => {
   const $ = id => document.getElementById(id);
+  // Servidor multiplayer. Em testes locais ou no próprio Render, usa o mesmo endereço da página.
+  const local = /^(localhost$|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname);
+  const SERVER = local || location.hostname.endsWith('.onrender.com') ? location.origin : 'https://tmnt-multiplayer.onrender.com';
+  let loading = null;
+  const loadClient = () => window.io ? Promise.resolve() : (loading ||= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = `${SERVER}/socket.io/socket.io.js`;
+    script.onload = resolve;
+    script.onerror = () => { loading = null; script.remove(); reject(); };
+    document.head.appendChild(script);
+  }));
   let socket = null, seat = null, ready = false, pinger = 0;
   try { seat = JSON.parse(sessionStorage.getItem('hots-seat')); } catch (e) { /* sem armazenamento */ }
 
@@ -14,7 +25,7 @@ const Lobby = (() => {
   const view = inRoom => { $('mp-entry').hidden = inRoom; $('mp-room').hidden = !inRoom; };
 
   function send(event, data, done) {
-    if (!socket?.connected) return message('Sem conexão com o servidor.');
+    if (!socket?.connected) return message('Ainda sem conexão. Aguarde aparecer "Conectado".');
     socket.timeout(5000).emit(event, data, (err, res) => {
       if (err) return message('O servidor não respondeu. Tente de novo.');
       if (res.error) message(res.error);
@@ -24,6 +35,7 @@ const Lobby = (() => {
   const entered = res => {
     if (res.error) { saveSeat(null); view(false); return; }
     saveSeat(res);
+    if (res.playing === false && Game.forceW) { Coop.stop(); return Game.go('online'); }   // partida acabou enquanto estava fora
     ready = false;
     $('mp-code').textContent = res.code;
     view(true);
@@ -49,17 +61,18 @@ const Lobby = (() => {
 
   function connect() {
     if (socket) return socket.connect();
-    socket = io({ autoConnect: false });
+    socket = io(SERVER, { autoConnect: false, transports: ['websocket', 'polling'], tryAllTransports: true });
     socket.on('connect', () => {
       status('Conectado', true);
       message('');
       if (seat) send('room:rejoin', seat, entered);          // reconexão automática
     });
     socket.on('disconnect', () => status('Reconectando…', false));
-    socket.on('connect_error', () => status('Sem conexão', false));
+    socket.on('connect_error', () => status('Sem conexão. Tentando de novo…', false));
     socket.on('room:state', render);
     socket.on('match:start', data => Coop.start(socket, seat.slot, data));
     socket.on('match:state', data => Coop.receive(data));
+    socket.on('match:delta', data => Coop.delta(data));
     socket.on('room:notice', message);
     socket.on('room:replaced', () => { saveSeat(null); view(false); message('Sua sessão foi aberta em outra aba.'); });
     socket.connect();
@@ -83,13 +96,19 @@ const Lobby = (() => {
   $('mp-back').onclick = () => Game.go('menu');
 
   return {
-    open() {
+    async open() {
       $('lobby').hidden = false;
       clearInterval(pinger);
       view(false);
       message('');
-      if (typeof io === 'undefined') return status('Abra o jogo pelo endereço do servidor', false);
-      status('Conectando…', false);
+      status('Conectando… pode levar até 1 minuto', false);
+      try { await loadClient(); }
+      catch (e) {
+        status('Sem conexão com o servidor', false);
+        return message('Não foi possível acessar o servidor. Volte ao menu e tente de novo.');
+      }
+      if ($('lobby').hidden) return;   // saiu enquanto carregava
+      clearInterval(pinger);
       if (socket?.connected) {
         status('Conectado', true);
         if (seat) send('room:rejoin', seat, entered);
@@ -97,8 +116,11 @@ const Lobby = (() => {
       pinger = setInterval(() => {
         if (!socket.connected) return;
         const t = performance.now();
-        socket.emit('net:ping', {}, () => { Coop.view.ping = Math.round(performance.now() - t); status(`Conectado · ${Coop.view.ping} ms`, true); });
-      }, 3000);
+        socket.timeout(4000).emit('net:ping', {}, err => {   // ida e volta real até o servidor
+          Coop.view.ping = err ? '--' : Math.round(performance.now() - t);
+          status(`Conectado · ${Coop.view.ping} ms`, true);
+        });
+      }, 2000);
     },
     hide() { $('lobby').hidden = true; },
     close() {   // voltar ao menu encerra a participação na sala
