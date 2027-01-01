@@ -46,9 +46,8 @@ html, body {
   z-index: 20;
 }
 
-@media (orientation: portrait) and (pointer: coarse) {
-  #rotate { display: flex; }
-}
+/* Ativado por orientation.js apenas em celulares na vertical */
+html.phone-portrait #rotate { display: flex; }
 
 /* Sala multiplayer */
 [hidden] { display: none !important; }

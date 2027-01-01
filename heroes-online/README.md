@@ -16,4 +16,5 @@ Use uma única instância: as salas ficam na memória e somem quando o servidor 
 ## Estrutura
 - server.js: conexão, eventos e limites
 - rooms.js: salas, vagas e reconexão
-- public/: jogo (game.js) e sala de espera (multiplayer.js)
+- match.js: partida autoritativa no servidor
+- public/: jogo (game.js), sala (multiplayer.js) e partida online (coop.js)

@@ -4,11 +4,16 @@ const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
 const rooms = require('./rooms');
+const createMatch = require('./match');
+let running = 0;
 
 const app = express();
 app.use(express.static(path.join(__dirname, 'public')));   // só a pasta pública é servida
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 2000, pingInterval: 8000, pingTimeout: 6000 });
+// Sites que podem se conectar (para mudar: variável ALLOWED_ORIGINS, separada por vírgulas)
+const ORIGINS = (process.env.ALLOWED_ORIGINS || 'https://frabjous-pothos-ac8d20.netlify.app')
+  .split(',').map(o => o.trim().replace(/\/$/, ''));
+const io = new Server(server, { maxHttpBufferSize: 2000, pingInterval: 8000, pingTimeout: 6000, cors: { origin: ORIGINS } });
 
 // Limite de mensagens: janela fixa por chave
 const hits = new Map();
@@ -35,6 +40,7 @@ io.on('connection', socket => {
     seat = null;
     socket.leave(room.code);
     rooms.remove(room, slot);
+    room.match?.drop(slot);
     broadcast(room, `Jogador ${slot + 1} saiu da sala.`);
   };
   const enter = (result, reply, notice) => {
@@ -63,12 +69,32 @@ io.on('connection', socket => {
       io.sockets.sockets.get(result.oldSocket)?.disconnect(true);
     }
     enter(result, reply, 'reconectou.');
+    if (seat?.room.match) socket.emit('match:start', seat.room.match.info());
   });
   on('room:ready', ({ ready }, reply) => {
     if (!seat) return reply({ error: 'Você não está em uma sala.' });
     seat.room.players[seat.slot].ready = ready === true;
     broadcast(seat.room);
     reply({});
+  });
+  on('match:start', (_, reply) => {
+    const room = seat?.room;
+    if (!room || seat.slot !== 0) return reply({ error: 'Só o criador da sala pode iniciar.' });
+    if (room.match) return reply({ error: 'A partida já começou.' });
+    if (!room.players.every(p => p?.socketId)) return reply({ error: 'Aguarde o segundo jogador.' });
+    if (running >= 20) return reply({ error: 'Servidor cheio. Tente mais tarde.' });
+    running++;
+    room.match = createMatch({
+      connected: () => room.players.every(p => !p || p.socketId),
+      send: (event, data) => io.to(room.code).emit(event, data),
+      end: () => { running--; room.match = null; }
+    });
+    io.to(room.code).emit('match:start', room.match.info());
+    reply({});
+  });
+  // Só comandos chegam do navegador; vida, dano e pontos são calculados no servidor
+  socket.on('match:input', data => {
+    if (seat?.room.match && allow(`in:${socket.id}`, 90, 1000)) seat.room.match.input(seat.slot, data);
   });
   on('room:leave', (_, reply) => { leave(); reply({}); });
   on('net:ping', (_, reply) => reply({}));
@@ -77,7 +103,8 @@ io.on('connection', socket => {
     if (!seat) return;
     const { room, slot } = seat;
     if (room.players[slot]?.socketId !== socket.id) return;     // já substituído
-    rooms.disconnect(room, slot, () => broadcast(room, `Jogador ${slot + 1} não voltou.`));
+    room.match?.input(slot, null);
+    rooms.disconnect(room, slot, () => { room.match?.drop(slot); broadcast(room, `Jogador ${slot + 1} não voltou.`); });
     broadcast(room, `Jogador ${slot + 1} desconectou. Aguardando 30 s.`);
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "heroes-of-the-sewer",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "main": "server.js",
   "scripts": { "start": "node server.js" },

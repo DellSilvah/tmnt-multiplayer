@@ -473,7 +473,7 @@ class Hero extends Entity {
     return true;
   }
   update(dt) {
-    const held = Input.held, hit = Input.pressed;
+    const { held, pressed: hit } = this.input || Input;
     this.clock += dt;
     this.invul -= dt;
     this.chain -= dt;
@@ -640,7 +640,7 @@ class Enemy extends Entity {
     if (this.hp <= 0) { this.hp = 0; this.dead = true; this.vz = 150; this.setState('dead', 'hurt'); }
     else { if (move.heavy) this.vz = 110; this.setState('hurt'); }
   }
-  update(dt, hero) {
+  update(dt, hero, heroes = [hero]) {
     super.update(dt);
     this.timer += dt;
     this.cooldown -= dt;
@@ -648,7 +648,7 @@ class Enemy extends Entity {
     const q = this.shot;                       // lâmina de energia: pule para desviar
     if (q) {
       q.x += q.dir * 150 * dt;
-      const hitHero = Math.abs(q.x - hero.x) < 9 && Math.abs(q.y - hero.y) < 10 && hero.z < 14 && hero.hurt(9, q.x - q.dir);
+      const hitHero = heroes.some(h => Math.abs(q.x - h.x) < 9 && Math.abs(q.y - h.y) < 10 && h.z < 14 && h.hurt(9, q.x - q.dir));
       if (hitHero || q.x < -20 || q.x > W + 20) this.shot = null;
     }
     if (this.z > 0 || this.vz > 0) {
@@ -803,7 +803,7 @@ class Boss extends Entity {
     if (this.hp === 0) { this.dead = true; this.waves = []; this.go('dead'); }
     else if (move.heavy && this.stagger <= 0 && !MOVES[this.state]) { this.stagger = 2.5; this.go('hurt'); }
   }
-  update(dt, hero) {
+  update(dt, hero, heroes = [hero]) {
     const rage = this.enraged && !this.dead ? 1.4 : 1;
     this.clock += dt; this.stagger -= dt; this.flash -= dt;
     this.timer += dt * (MOVES[this.state] ? rage : 1);
@@ -819,7 +819,7 @@ class Boss extends Entity {
     };
     for (const w of this.waves) {      // ondas rasteiras: pule para desviar
       w.x += w.dir * 130 * dt;
-      if (Math.abs(w.x - hero.x) < 10 && Math.abs(w.y - hero.y) < 10 && hero.z < 14) hero.hurt(14, w.x - w.dir);
+      for (const h of heroes) if (Math.abs(w.x - h.x) < 10 && Math.abs(w.y - h.y) < 10 && h.z < 14) h.hurt(14, w.x - w.dir);
     }
     this.waves = this.waves.filter(w => w.x > -20 && w.x < W + 20);
 
@@ -893,6 +893,7 @@ Content.bosses.add('shadow', options => new Boss(options));
 class Battle {
   constructor() {
     this.hero = Content.characters.create('axo', { x: W / 2 - 60, y: 198 });
+    this.heroes = [this.hero];
     Object.assign(this, { enemies: [], sparks: [], score: 0, kills: 0, spawned: 0, wait: 1, stop: 0, shake: 0, time: 0, phase: 'stage', progress: 0, phaseTime: 0, boss: null });
     this.stage = Content.stages.create(Run.stage);
     Object.assign(this, { score: Run.score, kills: Run.kills, wave: 0, queue: null,
@@ -910,14 +911,15 @@ class Battle {
     if (waves) this.wave = waves.length - 1; else this.setPhase('warning');
   }
   director(dt) {
-    const hero = this.hero;
+    const team = this.heroes.filter(h => !h.dead).sort((a, b) => b.x - a.x);
+    const hero = team[0] || this.hero, trail = team[team.length - 1] || hero;
     this.phaseTime += dt;
     if (this.phase === 'stage') {
       const { waves, length, boss, bg } = this.stage;
       const next = waves && waves[this.wave];
-      const d = this.queue ? 0 : Math.min(hero.x - W * 0.55, (next ? next.at : length) - this.progress);
+      const d = this.queue ? 0 : Math.min(hero.x - W * 0.55, team.length > 1 ? trail.x - 24 : Infinity, (next ? next.at : length) - this.progress);
       if (d > 0) {                       // rolagem da fase
-        hero.x -= d; this.progress += d; bg.scroll = this.progress;
+        this.heroes.forEach(h => (h.x -= d)); this.progress += d; bg.scroll = this.progress;
         this.enemies.forEach(e => { e.x -= d; if (e.shot) e.shot.x -= d; });
         this.props.forEach(p => (p.x -= d));
       }
@@ -929,14 +931,12 @@ class Battle {
     } else if (this.phase === 'warning' && !this.enemies.length && !hero.dead) {
       this.boss = Content.bosses.create(this.stage.boss, { x: W + 60, y: 198 });
       this.enemies.push(this.boss);
-      hero.hp = Math.min(100, hero.hp + 40);
-      hero.z = hero.vz = 0; hero.facing = 1; hero.setState('idle');
+      team.forEach(h => { h.hp = Math.min(100, h.hp + 40); h.z = h.vz = 0; h.facing = 1; h.setState('idle'); });
       this.setPhase('intro');
     } else if (this.phase === 'intro' && this.phaseTime > 2.4) {
       this.setPhase('fight');
     } else if (this.phase === 'fight' && this.boss.dead) {
-      this.score += hero.hp * 10;
-      hero.invul = 99;
+      team.forEach(h => { this.score += h.hp * 10; h.invul = 99; });
       this.setPhase('defeated');
     } else if (this.phase === 'defeated' && this.phaseTime > 3) {
       this.setPhase('victory');
@@ -973,7 +973,7 @@ class Battle {
     const hero = this.hero;
     if (this.stop > 0) {                      // pausa de impacto sem perder comandos
       this.stop -= dt;
-      if (Input.pressed.has('attack')) hero.buffered = true;
+      this.heroes.forEach(h => { if ((h.input || Input).pressed.has('attack')) h.buffered = true; });
       return;
     }
     const alive = this.enemies.filter(e => !e.dead);
@@ -985,15 +985,20 @@ class Battle {
       this.wait = 1.4;
     }
     // no máximo dois atacam; os outros cercam à distância
-    [...alive].sort((a, b) => Math.abs(a.x - hero.x) - Math.abs(b.x - hero.x))
-      .forEach((e, i) => (e.attacker = i < 2));
+    const team = this.heroes.filter(h => !h.dead);
+    const count = new Map();                       // até dois atacantes por herói
+    for (const e of alive) {
+      e.target = [...team].sort((a, b) => Math.abs(a.x - e.x) - Math.abs(b.x - e.x))[0] || hero;
+      count.set(e.target, (count.get(e.target) || 0) + 1);
+      e.attacker = count.get(e.target) <= 2;
+    }
 
-    const hp = hero.hp;
-    if (this.phase === 'intro') { this.boss.update(dt, hero); this.director(dt); return; }
-    hero.update(dt);
+    const hp = this.heroes.map(h => h.hp);
+    if (this.phase === 'intro') { this.boss.update(dt, hero, this.heroes); this.director(dt); return; }
+    this.heroes.forEach(h => h.update(dt));
     this.director(dt);
-    this.enemies.forEach(e => e.update(dt, hero));
-    if (hero.hp < hp) this.spark(hero.x, hero.y - 28, true);
+    this.enemies.forEach(e => e.update(dt, e.target || hero, this.heroes));
+    this.heroes.forEach((h, i) => { if (h.hp < hp[i]) this.spark(h.x, h.y - 28, true); });
 
     for (let i = 0; i < alive.length; i++) {  // separação
       for (let j = i + 1; j < alive.length; j++) {
@@ -1007,9 +1012,10 @@ class Battle {
 
     for (const p of this.props) {
       p.flash -= dt;
-      p.push(hero);
+      this.heroes.forEach(h => p.push(h));
       this.enemies.forEach(e => { if (!e.entering && !e.dead && e !== this.boss) p.push(e); });
     }
+    for (const hero of this.heroes) {
     const move = hero.strike;
     if (move) {                                   // objetos destrutíveis
       for (const p of this.props) {
@@ -1035,13 +1041,14 @@ class Battle {
         if (e.dead) { this.score += e.d.score; this.kills++; }
       }
     }
+    }
     this.enemies = this.enemies.filter(e => !e.remove);
   }
   draw() {
     ctx.save();
     if (this.shake > 0) ctx.translate(Math.round(Math.sin(this.time * 90) * 2), 0);
     this.stage.bg.draw(this.time);
-    [this.hero, ...this.enemies, ...this.props].sort((a, b) => a.y - b.y).forEach(e => e.draw());
+    [...this.heroes, ...this.enemies, ...this.props].sort((a, b) => a.y - b.y).forEach(e => e.draw());
     for (const p of this.sparks) {
       const r = Math.round(p.size * (0.4 + p.t * 5));
       rect(ctx, p.x - r, p.y - 1, r * 2, 3, COLORS.yellow);
@@ -1163,6 +1170,8 @@ const STAGES = {
 Object.entries(STAGES).forEach(([id, stage]) => Content.stages.add(id, () => stage));
 const Run = { stage: 'sewer', score: 0, kills: 0 };   // o que passa de uma fase para outra
 
+Battle.types = ENEMIES;
+
 /* ===== 7. INTERFACE ===== */
 class Menu {
   constructor(items) { this.items = items; this.focus = 0; }
@@ -1268,6 +1277,16 @@ const Scenes = {
         Font.center('OPÇÕES', 28, COLORS.yellow, 3);
         menu.draw();
       }
+    };
+  },
+
+  coop() {
+    const v = Coop.view;
+    return {
+      get usesPad() { return !v.over; },
+      update(dt) { Coop.update(dt); if (Input.pressed.has('back')) Coop.exit(); },
+      tap(p, s) { if (v.over || (p.x < 76 && p.y < 32 && s.x < 76 && s.y < 32)) Coop.exit(); },
+      draw() { Coop.draw(); }
     };
   },
 
@@ -1394,14 +1413,14 @@ const Game = {
   go(name) {
     this.scene = Scenes[name]();
     Input.reset();
-    if (typeof Lobby !== 'undefined') { if (name === 'online') Lobby.open(); else Lobby.close(); }
+    if (typeof Lobby !== 'undefined') { if (name === 'online') Lobby.open(); else if (name === 'coop') Lobby.hide(); else Lobby.close(); }
   },
 
   resize() {
     const stage = document.getElementById('stage');
     const sw = stage.clientWidth, sh = stage.clientHeight;
     if (!sw || !sh) return;
-    W = Math.round(Math.min(CONFIG.maxWidth, Math.max(CONFIG.minWidth, H * sw / sh)));
+    W = this.forceW || Math.round(Math.min(CONFIG.maxWidth, Math.max(CONFIG.minWidth, H * sw / sh)));
     const scale = Math.min(sw / W, sh / H);
     canvas.width = W; canvas.height = H;
     canvas.style.width = `${Math.floor(W * scale)}px`;
